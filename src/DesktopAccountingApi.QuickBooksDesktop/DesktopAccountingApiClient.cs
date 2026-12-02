@@ -11,13 +11,13 @@ namespace DesktopAccountingApi.QuickBooksDesktop;
 public sealed partial class DesktopAccountingApiClient : IDisposable
 {
     /// <summary>This SDK's version.</summary>
-    public const string SdkVersion = "0.12.2";
+    public const string SdkVersion = "0.12.3";
 
     /// <summary>The API contract version this SDK was generated from.</summary>
     public const string ApiVersion = "1.0.0";
 
     /// <summary>SHA-256 of the OpenAPI contract this SDK was generated from.</summary>
-    public const string ContractSha256 = "04a8c9b32423a9034cec3dae4eedc26493b3962913e16c7695238d568c552f54";
+    public const string ContractSha256 = "8f752ea41eb0efeb55f2d142156309908061ff6e6a6a7b9d6a2b44318e1dee38";
 
     /// <summary>Production API base URL.</summary>
     public const string DefaultBaseUrl = "https://api.desktopaccountingapi.com";
