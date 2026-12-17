@@ -77,6 +77,18 @@ public class ClientTests
     }
 
     [Fact]
+    public async Task Unconfirmed_write_500_stops_after_one_attempt_without_polling()
+    {
+        var stub = new StubHandler()
+            .Respond(500, "{\"error\":{\"type\":\"INTERNAL_ERROR\",\"code\":\"INTERNAL_ERROR\",\"retryable\":true,\"outcome\":\"unknown\",\"details\":{\"requestId\":\"req_1\"}}}", ("Daapi-Should-Retry", "true"), ("Retry-After", "0"))
+            .Respond(200, "{\"id\":\"req_1\",\"objectType\":\"request\",\"status\":\"succeeded\"}");
+        using var client = stub.Client();
+        var e = await Assert.ThrowsAsync<InternalException>(() => client.Qbd.Invoices.CreateAsync(NewInvoice()));
+        Assert.Equal(DesktopAccountingApi.QuickBooksDesktop.Models.Outcome.Unknown, e.Outcome);
+        Assert.Single(stub.Requests);
+    }
+
+    [Fact]
     public async Task Rate_limits_are_retried()
     {
         var stub = new StubHandler()
@@ -312,25 +324,6 @@ public class ClientTests
         Assert.Equal("7-1700000000", invoice.Id);
         Assert.Matches("waitSeconds=30$", stub.Requests[1].Request.RequestUri!.ToString());
         Assert.Equal("7-1700000000", (await handle.ResultAsync()).Id);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Result_of_recovered_write_throws_ResultUnavailableException_with_object_id(bool resultExpired)
-    {
-        const string queued = "{\"id\":\"req_1\",\"objectType\":\"request\",\"status\":\"queued\",\"result\":null}";
-        var recovered = "{\"id\":\"req_1\",\"objectType\":\"request\",\"status\":\"succeeded\",\"outcome\":\"applied\",\"result\":null,\"resultExpired\":" + (resultExpired ? "true" : "false") + ",\"recovered\":true,\"recoveredObjectId\":\"8000000C-1700000000\"}";
-        var stub = new StubHandler().Respond(202, queued).Respond(200, recovered);
-        using var client = stub.Client();
-        var handle = await client.Qbd.Invoices.Enqueue.CreateAsync(NewInvoice(), new RequestOptions { IdempotencyKey = "key-1" });
-        var ex = await Assert.ThrowsAsync<ResultUnavailableException>(() => handle.ResultAsync());
-        Assert.IsAssignableFrom<InternalException>(ex);
-        Assert.Equal("req_1", ex.RequestId);
-        Assert.Equal(Outcome.Applied, ex.Outcome);
-        Assert.Equal("8000000C-1700000000", ex.RecoveredObjectId);
-        Assert.False(ex.Retryable);
-        Assert.Equal("key-1", ex.IdempotencyKey);
     }
 
     [Fact]

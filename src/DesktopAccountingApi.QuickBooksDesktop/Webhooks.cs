@@ -22,9 +22,6 @@ public static class WebhookEventTypes
     /// <summary>A write became <c>outcome_unknown</c>.</summary>
     public const string RequestOutcomeUnknown = "request.outcome_unknown";
 
-    /// <summary>An <c>outcome_unknown</c> write was resolved by recovery.</summary>
-    public const string RequestOutcomeResolved = "request.outcome_resolved";
-
     /// <summary>An auth session finished and the first health check passed.</summary>
     public const string ConnectionSetupCompleted = "connection.setup_completed";
 

@@ -381,10 +381,6 @@ public sealed class ConformanceTests : IClassFixture<MockServer>
             actual["lastId"] = cursor.LastId;
             actual["lastUpdatedAt"] = cursor.LastUpdatedAt;
         }
-        if (error is ResultUnavailableException unavailable)
-        {
-            actual["recoveredObjectId"] = unavailable.RecoveredObjectId;
-        }
         if (error is RequestPendingException pending)
         {
             actual["requestId"] = pending.RequestId;

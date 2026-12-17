@@ -28,8 +28,8 @@ public class DaapiException : Exception
     /// <summary>
     /// The <c>Idempotency-Key</c> the SDK sent for the write that raised this exception (generated
     /// once per call unless you set <see cref="RequestOptions.IdempotencyKey"/>), else <c>null</c>.
-    /// Resend a write whose outcome is <c>pending</c> or <c>unknown</c>, or that failed without a
-    /// response, only with this key: the API then returns the original request.
+    /// Check a pending write by request ID. For an unknown outcome, check the request and verify
+    /// the change in QuickBooks. Do not resend either.
     /// </summary>
     public string? IdempotencyKey { get; internal set; }
 }
@@ -325,7 +325,7 @@ public sealed class IntegrationException : ApiException
     }
 }
 
-/// <summary><c>OUTCOME_UNKNOWN_ERROR</c>: a write was sent but its result is unknown. The SDK never retries it; check the record or wait for <c>request.outcome_resolved</c>.</summary>
+/// <summary><c>OUTCOME_UNKNOWN_ERROR</c>: a write was sent but its result is unknown. The SDK never retries it. Do not resend a pending or unknown write. Check the request by ID. For an unknown outcome, also verify the change in QuickBooks.</summary>
 public sealed class OutcomeUnknownException : ApiException
 {
     /// <inheritdoc cref="ApiException(int?, Error?, IReadOnlyDictionary{string, string}?, string?)"/>
@@ -347,11 +347,10 @@ public class InternalException : ApiException
 
 /// <summary>
 /// The result is no longer available. For a write that was applied (<see cref="ApiException.Outcome"/>
-/// <c>applied</c>), never send it again: read the object instead, by <see cref="RecoveredObjectId"/>
-/// when it is set (the platform recovered the write after a lost acknowledgement), or by your
-/// <c>externalId</c> or <c>refNumber</c>. For a read (<c>not_applicable</c>), it is safe to send the
-/// read again. Thrown for a recovered write (<c>result</c> null) and for <c>500 INTERNAL_ERROR</c>
-/// with <c>details.reason</c> <c>result_unavailable</c>. The SDK never retries it. It derives from
+/// <c>applied</c>), never send it again: read the object instead, by your <c>externalId</c> or
+/// <c>refNumber</c>. For a read (<c>not_applicable</c>), it is safe to send the read again. Thrown
+/// for <c>500 INTERNAL_ERROR</c> with <c>details.reason</c> <c>result_unavailable</c>. The SDK
+/// never retries it. It derives from
 /// <see cref="InternalException"/> because the API classifies it as <c>INTERNAL_ERROR</c>.
 /// </summary>
 public sealed class ResultUnavailableException : InternalException
@@ -361,10 +360,6 @@ public sealed class ResultUnavailableException : InternalException
         : base(status, error, headers, fallbackMessage)
     {
     }
-
-    /// <summary>QuickBooks ID of the object the write created or changed (<c>details.recoveredObjectId</c>), or <c>null</c> when the API did not name one.</summary>
-    public string? RecoveredObjectId =>
-        Details.TryGetValue("recoveredObjectId", out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } id ? id : null;
 
     internal static bool Matches(Error error) =>
         error.Details is { } details && details.TryGetValue("reason", out var reason) && reason.ValueKind == JsonValueKind.String && reason.GetString() == "result_unavailable";
@@ -391,12 +386,12 @@ public sealed class ApiTimeoutException : ApiConnectionException
 }
 
 /// <summary>
-/// The request is still queued or running when the SDK stopped waiting (after a
-/// <c>504 QBD_REQUEST_TIMEOUT</c> or in <see cref="RequestHandle{T}.WaitAsync"/>). It was not
-/// resubmitted. The SDK throws this, never the exception of a failed poll, whenever it cannot learn
-/// the request's final state: a poll that failed with 429, 5xx, 404 or a network error says nothing
-/// about the write. Collect the result later with <c>client.Requests.RetrieveAsync(RequestId)</c>
-/// or a webhook, or resend only with <see cref="DaapiException.IdempotencyKey"/>.
+/// The SDK did not return a final result (after a <c>504 QBD_REQUEST_TIMEOUT</c>, or from
+/// <see cref="RequestHandle{T}.WaitAsync"/> or a single check). It was not resubmitted. The SDK
+/// throws this, never the exception of a failed poll, whenever it cannot learn the request's final
+/// state: a poll that failed with 429, 5xx, 404 or a network error says nothing about the write.
+/// Check the request by ID (<c>client.Requests.RetrieveAsync(RequestId)</c>) or wait for a
+/// subscribed webhook. Do not resend a pending write.
 /// </summary>
 public sealed class RequestPendingException : DaapiException
 {
@@ -416,8 +411,9 @@ public sealed class RequestPendingException : DaapiException
     /// <param name="idempotencyKey">The write's <c>Idempotency-Key</c>, if any.</param>
     public RequestPendingException(string requestId, Request? request, ApiException? timeoutError, DaapiException? pollError, string? idempotencyKey)
         : base(
-            $"Request {requestId} has not finished (status {request?.Status ?? "pending"}): {(pollError is null ? "the time budget ended" : "checking it failed (" + pollError.Message + ")")}. It was not resubmitted; retrieve it later with client.Requests.RetrieveAsync(\"{requestId}\")"
-                + (idempotencyKey is null ? "." : $" or resend it only with Idempotency-Key {idempotencyKey}."),
+            $"The SDK did not return a final result for request {requestId}{(pollError is null ? "" : " (checking it failed: " + pollError.Message + ")")}."
+                + (request?.Status is null ? "" : $" Last observed status was {request.Status}.")
+                + $" Check the request by ID with client.Requests.RetrieveAsync(\"{requestId}\") or wait for a subscribed webhook. Do not resend a pending write.",
             (Exception?)timeoutError ?? pollError)
     {
         RequestId = requestId;
@@ -427,10 +423,10 @@ public sealed class RequestPendingException : DaapiException
         IdempotencyKey = idempotencyKey;
     }
 
-    /// <summary>The <c>504 QBD_REQUEST_TIMEOUT</c> exception (with <c>details.diagnosis</c>) that started the wait, if any.</summary>
+    /// <summary>The <c>504 QBD_REQUEST_TIMEOUT</c> exception (with <c>details.diagnosis</c> when available) that started the wait, if any.</summary>
     public ApiException? TimeoutError { get; }
 
-    /// <summary>The failed poll that ended the wait, if any. It says nothing about the write: never resend with a new key because of it.</summary>
+    /// <summary>The failed poll that ended the wait, if any. It says nothing about the write: do not resend because of it.</summary>
     public DaapiException? PollError { get; }
 
     /// <summary>The pending request's ID (<c>req_...</c>).</summary>

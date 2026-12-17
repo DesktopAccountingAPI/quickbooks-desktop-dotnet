@@ -67,6 +67,19 @@ public sealed class InputField
         Nullable = nullable;
     }
 
+    /// <summary>Creates a field descriptor for a field that a second C# property also sets.</summary>
+    /// <param name="wire">JSON / query name.</param>
+    /// <param name="name">C# property name.</param>
+    /// <param name="type">Serialized type.</param>
+    /// <param name="required">Whether the API requires the field.</param>
+    /// <param name="nullable">Whether <c>null</c> is a value the API accepts (explicit null, often "clear").</param>
+    /// <param name="alias">The other C# property over the same field (for example <c>PurchaseItemLines</c> next to <c>ItemLines</c>).</param>
+    public InputField(string wire, string name, Type type, bool required, bool nullable, string alias)
+        : this(wire, name, type, required, nullable)
+    {
+        Alias = alias;
+    }
+
     /// <summary>JSON / query name.</summary>
     public string Wire { get; }
 
@@ -81,6 +94,9 @@ public sealed class InputField
 
     /// <summary>Whether the API accepts an explicit <c>null</c>.</summary>
     public bool Nullable { get; }
+
+    /// <summary>The other C# property over the same field, or <c>null</c>.</summary>
+    public string? Alias { get; }
 }
 
 /// <summary>
@@ -120,12 +136,12 @@ public abstract class InputObject
     }
 
     /// <summary>Whether a property will be sent (it was set, possibly to an explicit <c>null</c>).</summary>
-    /// <param name="name">C# property name or wire name.</param>
+    /// <param name="name">C# property name (either one, where two share a field) or wire name.</param>
     /// <returns><c>true</c> when the property is set.</returns>
     public bool IsSet(string name) => _set[IndexOf(name)];
 
     /// <summary>Removes a property from the request.</summary>
-    /// <param name="name">C# property name or wire name.</param>
+    /// <param name="name">C# property name (either one, where two share a field) or wire name.</param>
     public void Unset(string name)
     {
         var i = IndexOf(name);
@@ -137,7 +153,7 @@ public abstract class InputObject
     {
         for (var i = 0; i < _fields.Length; i++)
         {
-            if (_fields[i].Wire == name || _fields[i].Name == name) return i;
+            if (_fields[i].Wire == name || _fields[i].Name == name || (_fields[i].Alias is { } alias && alias == name)) return i;
         }
         throw new ArgumentException($"{GetType().Name} has no property {name}.", nameof(name));
     }

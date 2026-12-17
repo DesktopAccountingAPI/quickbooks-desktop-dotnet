@@ -11,7 +11,7 @@
 
     <!-- Package. The ID matches the NuGet trusted-publishing policy glob DesktopAccountingAPI.* -->
     <PackageId>DesktopAccountingAPI.QuickBooksDesktop</PackageId>
-    <Version>0.12.5</Version>
+    <Version>1.0.0</Version>
     <Authors>Desktop Accounting API</Authors>
     <Company>Desktop Accounting API</Company>
     <Product>Desktop Accounting API .NET SDK</Product>
@@ -42,8 +42,8 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
-    <PackageReference Include="System.Text.Json" Version="10.0.12" />
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.12" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.16" />
     <PackageReference Include="Portable.System.DateTimeOnly" Version="9.0.2" />
   </ItemGroup>
 

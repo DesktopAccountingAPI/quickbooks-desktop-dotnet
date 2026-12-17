@@ -12,16 +12,16 @@ The C# and .NET client for [Desktop Accounting API](https://www.desktopaccountin
 
 ## Install
 
-The package is [`DesktopAccountingAPI.QuickBooksDesktop`](https://www.nuget.org/packages/DesktopAccountingAPI.QuickBooksDesktop) on NuGet. The current version is **0.12.5**:
+The package is [`DesktopAccountingAPI.QuickBooksDesktop`](https://www.nuget.org/packages/DesktopAccountingAPI.QuickBooksDesktop) on NuGet. The current version is **1.0.0**:
 
 ```sh
-dotnet add package DesktopAccountingAPI.QuickBooksDesktop --version 0.12.5
+dotnet add package DesktopAccountingAPI.QuickBooksDesktop --version 1.0.0
 ```
 
 Or in your project file:
 
 ```xml skip
-<PackageReference Include="DesktopAccountingAPI.QuickBooksDesktop" Version="0.12.5" />
+<PackageReference Include="DesktopAccountingAPI.QuickBooksDesktop" Version="1.0.0" />
 ```
 
 The namespace is `DesktopAccountingApi.QuickBooksDesktop`; models are in `DesktopAccountingApi.QuickBooksDesktop.Models`.
@@ -43,7 +43,7 @@ export DAAPI_SECRET_KEY="sk_test_..."
 
 `new DesktopAccountingApiClient()` reads `DAAPI_SECRET_KEY` (and `DAAPI_BASE_URL`, if set). You can also set `ClientOptions.ApiKey`, for example from `IConfiguration`. The SDK checks the key's format and checksum locally, so a mistyped key fails before any network call.
 
-A secret key can read and write every connected company file in its project. Keep it on your server, in a secret manager or environment variable. Never ship it to a browser or client app, and never commit it. The API refuses browser requests from other origins on purpose. If a key leaks, revoke it in the dashboard and create a new one. See [Authentication and API keys](https://www.desktopaccountingapi.com/docs/get-started/authentication/).
+A full-access key can change every connected file in its project. A read-only key cannot. Keep it on your server, in a secret manager or environment variable. Never ship it to a browser or client app, and never commit it. The API refuses browser requests from other origins on purpose. If a key leaks, revoke it in the dashboard and create a new one. See [Authentication and API keys](https://www.desktopaccountingapi.com/docs/get-started/authentication/).
 
 ## Quickstart
 
@@ -105,7 +105,7 @@ More options, and what to do when a cursor expires, are in [Pagination](#paginat
 
 ### Create a record with an idempotency key
 
-Every write sends an `Idempotency-Key`. Pass your own, derived from your data, so a retry after a crash or timeout returns the first result instead of creating a duplicate:
+Every write sends an `Idempotency-Key`. Save one key per write. SDKs generate a new key per call unless you supply one. For an allowed retry within seven days, send the identical request with its original key:
 
 ```csharp
 var invoice = await client.Qbd.Invoices.CreateAsync(
@@ -268,6 +268,8 @@ Every method takes an optional `RequestOptions` (`EndUserId`, `IdempotencyKey`, 
 
 Request bodies and query parameters are classes such as `InvoiceUpdateInput` and `InvoiceListParams`. Only the properties you set are sent. Properties documented as "Set to null to clear" send an explicit `null`, which clears the value in QuickBooks; setting any other property to `null` removes it from the request. `IsSet(name)` and `Unset(name)` inspect and undo assignments. Required properties are checked before the request is sent, not by the compiler: a missing one throws `DaapiException` and nothing is sent.
 
+To bill or receive part of a purchase order, set and read a bill's or item receipt's lines through `PurchaseItemLines`, a list that mixes `ItemLineCreateInput` and `PurchaseItemLineCreateInput` (with `LinkToTransactionLine`) items.
+
 ```csharp
 var invoice = await client.Qbd.Invoices.RetrieveAsync("7-1700000000");
 await client.Qbd.Invoices.UpdateAsync(invoice.Id, new InvoiceUpdateInput
@@ -345,9 +347,9 @@ Every exception derives from `DaapiException`:
 | `IntegrationConnectionException` | `INTEGRATION_CONNECTION_ERROR` (Web Connector not running, company file closed, modal dialog open) |
 | `IntegrationException` | `INTEGRATION_ERROR` (QuickBooks rejected the request) |
 | `OutcomeUnknownException` | `OUTCOME_UNKNOWN_ERROR` (a write was sent and its result is unknown) |
-| `InternalException` (`ResultUnavailableException`) | `INTERNAL_ERROR` (`ResultUnavailableException`: the result is no longer available. For an applied write (`Outcome` `applied`), never send it again; read the object instead (`RecoveredObjectId` when set). For a read (`not_applicable`), it is safe to send it again) |
+| `InternalException` (`ResultUnavailableException`) | `INTERNAL_ERROR` (`ResultUnavailableException`: the result is no longer available. For an applied write (`Outcome` `applied`), never send it again; read the object instead. For a read (`not_applicable`), it is safe to send it again) |
 | `ApiConnectionException` (`ApiTimeoutException`) | No response after all retries. |
-| `RequestPendingException` | A request is still running when the SDK stops waiting (see [Timeouts](#timeouts)). |
+| `RequestPendingException` | The SDK did not return a final result. Check the request by ID or wait for a subscribed webhook. Do not resend a pending write. See [Timeouts](#timeouts). |
 | `WebhookVerificationException` | A webhook failed verification. |
 
 `ApiException` exposes every field of the API error: `Status` (HTTP status), `Type`, `Code`, `Message`, `UserFacingMessage`, `HttpStatusCode`, `IntegrationCode`, `RequestId` (from the error, else the `Daapi-Request-Id` header), `Cause` (why the error happens; this is the API's `cause` field, not the .NET exception chain, which stays in `InnerException`), `Fixes` (`Actor`, `Action`), `DocsUrl`, `Retryable`, `Outcome`, `Param`, `Details` and the response `Headers`. `ErrorCodes` and `ErrorTypes` hold a constant for every code and type in the contract:
@@ -375,7 +377,7 @@ Include the `RequestId` when you contact support. See the [error handling guide]
 
 The SDK retries network errors that happen before a response arrives (connection failures, resets, dropped connections, client timeouts), `429` responses, and `5xx` responses that carry `Daapi-Should-Retry: true`, up to `MaxRetries` (default 2). It never retries when the response says `Daapi-Should-Retry: false`, when the error `outcome` is `unknown` or `pending`, or when an error response is not JSON. Backoff starts at 0.5 s and doubles up to 8 s with jitter; a `Retry-After` header (seconds, including `0`, or an HTTP date) takes precedence and is waited out in full, however long. When that wait would end after `TotalTimeout`, the SDK throws the error at once instead of retrying sooner than the server asked.
 
-Every write (create, update, delete, void, passthrough) sends an `Idempotency-Key`. The SDK generates a UUID per call and reuses it on every retry of that call, so a retried create cannot create a second record. Pass your own key (`RequestOptions.IdempotencyKey`) to make a create safe across process restarts. See the [idempotency guide](https://www.desktopaccountingapi.com/docs/guides/idempotency/).
+Every write (create, update, delete, void, passthrough) sends an `Idempotency-Key`. Save one key per write. SDKs generate a new key per call unless you supply one. For an allowed retry within seven days, send the identical request with its original key: pass it as `RequestOptions.IdempotencyKey`. The SDK reuses a call's key on its own retries of that call. See the [idempotency guide](https://www.desktopaccountingapi.com/docs/guides/idempotency/).
 
 ## Timeouts
 
@@ -385,7 +387,7 @@ There are three timeouts:
 - **Total timeout** (`ClientOptions.TotalTimeout` / `RequestOptions.TotalTimeout`, no default): the whole call, including every attempt, the waits between retries and the wait for a pending request. An attempt still running when it ends is cancelled (`ApiTimeoutException`), and no retry starts that could not finish in time.
 - **Server timeout** (`ServerTimeout`, sent as `Daapi-Timeout-Seconds`): how long the API waits for QuickBooks before answering `504 QBD_REQUEST_TIMEOUT`.
 
-After `504 QBD_REQUEST_TIMEOUT` the request is still queued or running at the end user's QuickBooks. The SDK does not resend it. It long-polls `GET /v1/requests/{id}?waitSeconds=N` until the call's deadline (`TotalTimeout`, else the client timeout) has passed since the call started. When the request succeeds you get the normal typed result; when it fails you get the typed exception; when time runs out, or a poll fails (`429`, `5xx`, `404`, network; that failure says nothing about the write), you get `RequestPendingException` with `RequestId`, `TimeoutError` (the original 504) and `IdempotencyKey` (resend only with that key):
+After `504 QBD_REQUEST_TIMEOUT`, the SDK polls the original request by ID while time remains. It does not resend it: it long-polls `GET /v1/requests/{id}?waitSeconds=N` until the call's deadline (`TotalTimeout`, else the client timeout) has passed since the call started. When the request succeeds you get the normal typed result; when it fails you get the typed exception; when time runs out, or a poll fails (`429`, `5xx`, `404`, network; that failure says nothing about the write), you get `RequestPendingException` with `RequestId`, `TimeoutError` (the original 504) and `IdempotencyKey`. Check a pending write by request ID. For an unknown outcome, check the request and verify the change in QuickBooks. Do not resend either. To check later:
 
 ```csharp
 try
@@ -397,7 +399,7 @@ try
 catch (RequestPendingException ex)
 {
     var request = await client.Requests.RetrieveAsync(ex.RequestId);
-    Console.WriteLine(request.Status); // still "queued" or "running"; a webhook reports the result
+    Console.WriteLine(request.Status); // the current status. A webhook reports status. Retrieve the request for its result.
 }
 ```
 
@@ -450,7 +452,7 @@ Passthrough calls always send an idempotency key, because a body with anything o
 
 ## Porting from Conductor
 
-Conductor publishes no .NET SDK, so .NET code written against Conductor calls its REST API directly. This SDK sends the same paths, parameters and JSON field names; the table maps the Conductor pieces to the SDK.
+Conductor publishes no .NET SDK, so .NET code written against Conductor calls its REST API directly. Use the table below to map Conductor REST calls to this SDK. Compare each call's filters and JSON fields, especially custom field definitions.
 
 | Conductor (REST or `conductor-node`) | This SDK |
 | --- | --- |
@@ -498,11 +500,11 @@ What changes beyond names: every write carries an `Idempotency-Key`, only safe f
 
 ## Versioning and changelog
 
-- The package follows [semantic versioning](https://semver.org/). Before 1.0, a minor version may contain breaking changes; they are marked Breaking in the [CHANGELOG](https://github.com/DesktopAccountingAPI/quickbooks-desktop-dotnet/blob/main/CHANGELOG.md).
+- The package follows [semantic versioning](https://semver.org/): from 1.0.0, a breaking change needs a new major version. Before 1.0, a minor version could contain breaking changes; they are marked Breaking in the [CHANGELOG](https://github.com/DesktopAccountingAPI/quickbooks-desktop-dotnet/blob/main/CHANGELOG.md).
 - The .NET, Node.js, Python and Java SDKs and the [MCP server](https://github.com/DesktopAccountingAPI/quickbooks-desktop-mcp) are released together with the same version number, generated from the same API contract.
 - Every release is listed in [CHANGELOG.md](https://github.com/DesktopAccountingAPI/quickbooks-desktop-dotnet/blob/main/CHANGELOG.md) and tagged `v<version>` on GitHub.
-- The HTTP API is versioned in its path (`/v1`) and is additive-only from launch day. After launch, a breaking change requires a new version or an announced deprecation. Additive changes include new operations, fields, enum values and error codes; accept fields and enum values you do not know. This HTTP policy is separate from SDK versioning.
-- `.daapi-sdk.json` records the API contract digest (sha256 `8f752ea41eb0...` for this release), the generator version and the list of generated files; `DesktopAccountingApiClient.ContractSha256` exposes the same digest at runtime.
+- The HTTP API is versioned in its path (`/v1`). Since 2026-12-17, with SDK 1.0.0, `/v1` changes are additive only. Breaking API changes require a new version path. This policy applies regardless of client or SDK version. Additive changes include new operations, fields, enum values and error codes; accept fields and enum values you do not know.
+- `.daapi-sdk.json` records the API contract digest (sha256 `ee48454ea5d5...` for this release), the generator version and the list of generated files; `DesktopAccountingApiClient.ContractSha256` exposes the same digest at runtime.
 
 ## Support
 
